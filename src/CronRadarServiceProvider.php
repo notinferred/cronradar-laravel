@@ -188,9 +188,13 @@ class CronRadarServiceProvider extends ServiceProvider
             // Remove leading/trailing hyphens
             $key = trim($key, '-');
 
-            // Truncate at the SDK-wide max key length
-            if (strlen($key) > \CronRadar\Constants::MAX_MONITOR_KEY_LENGTH) {
-                $key = substr($key, 0, \CronRadar\Constants::MAX_MONITOR_KEY_LENGTH);
+            // Shorten a key over the limit to a stable one, as every CronRadar SDK does for derived keys:
+            // the first 91 characters without trailing hyphens, a hyphen, and 8 hex characters of its SHA-256.
+            $maxLength = \CronRadar\Constants::MAX_MONITOR_KEY_LENGTH;
+            $hashLength = 8;
+            if (strlen($key) > $maxLength) {
+                $key = rtrim(substr($key, 0, $maxLength - $hashLength - 1), '-')
+                    . '-' . substr(hash('sha256', $key), 0, $hashLength);
             }
 
             return $key;

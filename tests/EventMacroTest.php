@@ -103,18 +103,32 @@ class EventMacroTest extends TestCase
     }
 
     /**
-     * Test normalizeKey truncates at MAX_MONITOR_KEY_LENGTH (200).
+     * normalizeKey shortens a key over 100 characters exactly as docs/SDK_SPECIFICATION.md "Monitor Keys" specifies.
      */
-    public function testNormalizeKeyTruncatesLongKeys(): void
+    public function testNormalizeKeyMatchesSharedShorteningVector(): void
     {
         $schedule = $this->app->make(Schedule::class);
         $event = $schedule->command('test:command')->daily();
 
-        $max = \CronRadar\Constants::MAX_MONITOR_KEY_LENGTH;
-        $longKey = str_repeat('a', $max + 50);
-        $result = $event->normalizeKey($longKey);
+        $result = $event->normalizeKey(str_repeat('abcdef-', 15) . 'end');
 
-        $this->assertLessThanOrEqual($max, strlen($result));
+        $this->assertSame(str_repeat('abcdef-', 12) . 'abcdef-4f91bd6e', $result);
+        $this->assertSame(99, strlen($result));
+    }
+
+    /**
+     * normalizeKey keeps the first 91 characters and a hash suffix, and leaves a 100-character key unchanged.
+     */
+    public function testNormalizeKeyShortensOnlyOverTheLimit(): void
+    {
+        $schedule = $this->app->make(Schedule::class);
+        $event = $schedule->command('test:command')->daily();
+
+        $this->assertSame(
+            'nightly-' . str_repeat('x', 83) . '-89d49067',
+            $event->normalizeKey('Nightly ' . str_repeat('x', 95))
+        );
+        $this->assertSame(str_repeat('k', 100), $event->normalizeKey(str_repeat('k', 100)));
     }
 
     /**

@@ -10,7 +10,7 @@ Built on top of the [`cronradar/php`](https://packagist.org/packages/cronradar/p
 composer require "cronradar/laravel:^0.1.1"
 ```
 
-PHP 8.1+ (Laravel 11 and later require PHP 8.2+). Laravel 10, 11, 12, and 13 supported. Auto-discovery via Laravel's package manifest — no `config/app.php` registration required. Version 0.1.1 accepts the PHP base SDK 0.1.x.
+PHP 8.1+ (Laravel 11 and later require PHP 8.2+). Laravel 10, 11, 12, and 13 supported. Auto-discovery via Laravel's package manifest — no `config/app.php` registration required. Version 0.1.3 requires the PHP base SDK 0.1.3 or a later 0.1.x release.
 
 ## Setup
 
@@ -113,6 +113,8 @@ The monitor key is derived as follows:
 | `job(SomeJob::class)` | `some-job` (class basename, lowercased + kebab) |
 | `exec('php artisan ...')` | first non-flag token, normalized |
 | `call(Closure)` | `closure-{file-basename}-{line}` |
+
+A derived key longer than 100 characters keeps its first 91 characters and ends with a hyphen and 8 hex characters of its SHA-256, so it stays stable and distinct. A key you set yourself is used as written; one longer than 100 characters is skipped and logged with `error_log`.
 
 Override any of these with `->monitor(key: '...')`.
 
