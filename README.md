@@ -92,9 +92,9 @@ The package adds these methods to Laravel's `Illuminate\Console\Scheduling\Event
 | Method | Purpose |
 |---|---|
 | `->skipMonitor()` | Exclude this task from monitoring. Returns `$this` for chaining. |
-| `->monitor(?string $customKey = null)` | Use `$customKey` as this task's monitor key and attach start/complete/fail reporting. Returns `$this` for chaining. |
+| `->monitor(?string $customKey = null)` | Use `$customKey` as this task's monitor key and attach start/complete/fail reporting. Reporting is attached once per task; a repeat call only changes the key. Returns `$this` for chaining. |
 | `->shouldSkipMonitor()` | Returns true if `->skipMonitor()` was applied. |
-| `->isMonitored()` | Reads a flag the package does not set, so it returns false. |
+| `->isMonitored()` | Returns true once `->monitor()` has attached reporting, either from your code or from discovery. |
 | `->detectMonitorKey()` | Returns the key the package uses for this task. |
 
 It also adds `Schedule::monitorAll()` to `Illuminate\Console\Scheduling\Schedule`. It is kept for older setups and changes nothing: every task is monitored unless it calls `->skipMonitor()`.
@@ -130,7 +130,7 @@ Override any of these with `->monitor('...')`.
 At boot, the package's `ServiceProvider` registers the macros above and the `cronradar:list`, `cronradar:sync` and `cronradar:test` commands. Schedules in `routes/console.php` load after that, so the rest happens when `schedule:run`, `schedule:work`, `schedule:list` or `schedule:test` starts, once per process:
 
 1. Reads every event from the `Illuminate\Console\Scheduling\Schedule` instance, skipping those with `->skipMonitor()`.
-2. Calls `->monitor()` on each, which adds a `before(...)` hook that calls `startJob` and an `after(...)` hook that calls `completeJob` when the exit code is 0 and `failJob` with `Exit code: N` otherwise.
+2. Calls `->monitor()` on each, which, unless the task already called it, adds a `before(...)` hook that calls `startJob` and an `after(...)` hook that calls `completeJob` when the exit code is 0 and `failJob` with `Exit code: N` otherwise.
 3. Sends every task's key and `$event->expression` in one reconcile request, `CronRadar::syncMonitors($monitors, 'laravel')`.
 
 Because the request is the complete schedule and `schedule:run` starts every minute, a deployed schedule change reaches CronRadar within a minute: new tasks are registered, and tasks removed from the schedule are paused, with one `Vanished` alert.

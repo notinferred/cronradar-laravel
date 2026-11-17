@@ -217,8 +217,8 @@ class CronRadarServiceProvider extends ServiceProvider
     }
 
     /**
-     * Register ->monitor() macro on Event (deprecated, but kept for backward compatibility)
-     * In MonitorAll mode, this just stores a custom key but doesn't affect whether task is monitored
+     * Register ->monitor() macro on Event: attaches start/complete/fail reporting once per event.
+     * MonitorAll calls it on every event, so a repeat call only updates the custom key.
      */
     protected function registerMonitorMacro(): void
     {
@@ -230,11 +230,15 @@ class CronRadarServiceProvider extends ServiceProvider
                 $this->_cronRadarCustomKey = $customKey;
             }
 
+            if ($this->isMonitored()) {
+                return $this;
+            }
+            $this->_cronRadarMonitored = true;
+
             // Add before callback for lifecycle tracking (job start)
-            $this->before(function () use ($customKey) {
+            $this->before(function () {
                 try {
-                    // Use custom key if provided, otherwise auto-detect
-                    $monitorKey = $customKey ?? $this->detectMonitorKey();
+                    $monitorKey = $this->detectMonitorKey();
 
                     // Signal job start for lifecycle tracking
                     \CronRadar\CronRadar::startJob($monitorKey);
@@ -245,10 +249,9 @@ class CronRadarServiceProvider extends ServiceProvider
             });
 
             // Add after callback for lifecycle tracking (job complete or fail)
-            return $this->after(function () use ($customKey) {
+            return $this->after(function () {
                 try {
-                    // Use custom key if provided, otherwise auto-detect
-                    $monitorKey = $customKey ?? $this->detectMonitorKey();
+                    $monitorKey = $this->detectMonitorKey();
 
                     // Report success or failure
                     if ($this->exitCode !== 0) {
