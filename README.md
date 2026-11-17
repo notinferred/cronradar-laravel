@@ -30,7 +30,7 @@ Create a separate CronRadar application and API key for production, staging, and
 php artisan vendor:publish --tag=cronradar-config
 ```
 
-That writes `config/cronradar.php` where you can change the base URL, default grace period, etc.
+That writes `config/cronradar.php`, which holds only `api_key`. The base SDK reads the key from the `CRONRADAR_API_KEY` environment variable.
 
 The package's service provider auto-registers a Schedule listener — no further bootstrap is needed.
 
@@ -55,9 +55,9 @@ Schedule::call(fn () => MyService::nightlyJob())
 That's it. The package:
 
 - Hooks every `Schedule::command(...)`, `Schedule::call(...)`, `Schedule::job(...)`, `Schedule::exec(...)`
-- Pre-syncs each scheduled task to CronRadar at boot (so they appear in the dashboard immediately)
-- Translates the Laravel-fluent expression (`->hourly()`, `->dailyAt('02:00')`, etc.) to a standard cron expression
-- Records `start` / `complete` / `fail` for every execution via the schedule's `before` and `after` hooks
+- Reconciles the complete schedule with CronRadar when `schedule:run`, `schedule:work`, `schedule:list` or `schedule:test` starts, so tasks appear before their first run
+- Sends each task's cron expression (`$event->expression`, which Laravel builds from `->hourly()`, `->dailyAt('02:00')`, etc.)
+- Records `start` before every execution, then `complete` when it exits with code 0 or `fail` with the exit code otherwise, via the task's `before` and `after` hooks
 
 ## Annotations
 
@@ -73,7 +73,7 @@ Schedule::command('internal:cleanup')
 
 ### Override the monitor key
 
-By default the key is derived from the command name (`emails:send` → `emails-send`) or the closure file/line for `Schedule::call(...)`. Override explicitly:
+By default the key is derived from the command name (`emails:send` → `emails-send`) or the closure file/line for `Schedule::call(...)` (see [What gets monitored](#what-gets-monitored)). Override explicitly by passing the key as the only argument:
 
 ```php
 Schedule::command('reports:generate')
@@ -92,9 +92,12 @@ The package adds these methods to Laravel's `Illuminate\Console\Scheduling\Event
 | Method | Purpose |
 |---|---|
 | `->skipMonitor()` | Exclude this task from monitoring. Returns `$this` for chaining. |
-| `->monitor(?string $customKey = null)` | Override the monitor key for this task. Returns `$this` for chaining. |
+| `->monitor(?string $customKey = null)` | Use `$customKey` as this task's monitor key and attach start/complete/fail reporting. Returns `$this` for chaining. |
 | `->shouldSkipMonitor()` | Returns true if `->skipMonitor()` was applied. |
-| `->isMonitored()` | Returns true if the task will be monitored. |
+| `->isMonitored()` | Reads a flag the package does not set, so it returns false. |
+| `->detectMonitorKey()` | Returns the key the package uses for this task. |
+
+It also adds `Schedule::monitorAll()` to `Illuminate\Console\Scheduling\Schedule`. It is kept for older setups and changes nothing: every task is monitored unless it calls `->skipMonitor()`.
 
 ### What gets monitored
 
@@ -105,68 +108,57 @@ Every entry in your schedule list is auto-discovered, including:
 - `Schedule::job(...)` — queued jobs
 - `Schedule::exec(...)` — shell commands
 
-The monitor key is derived as follows:
+The monitor key is the first of these that applies, lowercased with every run of other characters replaced by a hyphen:
 
-| Schedule type | Default key derivation |
-|---|---|
-| `command('foo:bar')` | `foo-bar` |
-| `job(SomeJob::class)` | `some-job` (class basename, lowercased + kebab) |
-| `exec('php artisan ...')` | first non-flag token, normalized |
-| `call(Closure)` | `closure-{file-basename}-{line}` |
+| Source | Example | Key |
+|---|---|---|
+| `->monitor('key')` | `->monitor('nightly-work')` | `nightly-work`, used as written |
+| The command, for `command(...)` and `exec(...)` | `command('foo:bar')` | `foo-bar`: the name after `artisan`; otherwise the command if it has no spaces or slashes; otherwise its first part that is not a `php` binary or `artisan` |
+| The description, including the class name `job(...)` sets | `job(SomeJob::class)` | `app-jobs-somejob` |
+| A closure's file and line, for `call(Closure)` | closure on line 12 of `routes/console.php` | `console-line-12` |
+| Another callable's class and method, for `call(...)` | `call([Reports::class, 'send'])` | `app-reports-send` |
+| None of the above | | `task-` and 8 hex characters of an MD5 of the event class and cron expression |
+
+The last key stays the same from run to run, but unnamed tasks on the same schedule share it; give such tasks a key with `->monitor('...')` or a description.
 
 A derived key longer than 100 characters keeps its first 91 characters and ends with a hyphen and 8 hex characters of its SHA-256, so it stays stable and distinct. A key you set yourself is used as written; one longer than 100 characters is skipped and logged with `error_log`.
 
-Override any of these with `->monitor(key: '...')`.
+Override any of these with `->monitor('...')`.
 
 ### Service provider behaviors
 
-The package's `ServiceProvider` does the following at boot:
+At boot, the package's `ServiceProvider` registers the macros above and the `cronradar:list`, `cronradar:sync` and `cronradar:test` commands. Schedules in `routes/console.php` load after that, so the rest happens when `schedule:run`, `schedule:work`, `schedule:list` or `schedule:test` starts, once per process:
 
-1. Reads the `Illuminate\Console\Scheduling\Schedule` instance after the application has finished registering schedules.
-2. For each event, computes a CronRadar key and resolves the cron expression via `$event->expression`.
-3. Calls `CronRadar::syncMonitor(...)` for each non-skipped event.
-4. Wraps each event's `before(...)` and `after(...)` with `startJob` / `completeJob`. Failures are detected via Laravel's `onFailure` callback, which calls `failJob`.
+1. Reads every event from the `Illuminate\Console\Scheduling\Schedule` instance, skipping those with `->skipMonitor()`.
+2. Calls `->monitor()` on each, which adds a `before(...)` hook that calls `startJob` and an `after(...)` hook that calls `completeJob` when the exit code is 0 and `failJob` with `Exit code: N` otherwise.
+3. Sends every task's key and `$event->expression` in one reconcile request, `CronRadar::syncMonitors($monitors, 'laravel')`.
 
-This means schedule changes that ship via CI deploy: the next boot syncs the new monitors, and removed tasks sit "stale" in CronRadar until you delete them.
+Because the request is the complete schedule and `schedule:run` starts every minute, a deployed schedule change reaches CronRadar within a minute: new tasks are registered, and tasks removed from the schedule are paused, with one `Vanished` alert.
 
 ## Configuration
-
-Published config (`config/cronradar.php`) keys:
-
-| Key | Default | Purpose |
-|---|---|---|
-| `api_key` | `env('CRONRADAR_API_KEY')` | API key. Required. |
-| `base_url` | `env('CRONRADAR_BASE_URL', 'https://cron.life')` | Override the ingestion endpoint. |
-| `default_grace_period` | `env('CRONRADAR_DEFAULT_GRACE_PERIOD', 60)` | Default seconds for tasks without `->monitor(gracePeriod: N)`. |
-| `enabled` | `env('CRONRADAR_ENABLED', true)` | Master switch. Set to `false` in tests / local dev. |
-| `timeout` | `5` | HTTP request timeout in seconds. |
-
-All envs:
 
 | Environment variable | Required | Default | Purpose |
 |---|---|---|---|
 | `CRONRADAR_API_KEY` | yes | — | API key. Format `ck_app_xxxxx`. |
-| `CRONRADAR_BASE_URL` | no | `https://cron.life` | Override the ingestion endpoint. |
-| `CRONRADAR_ENABLED` | no | `true` | Set to `false` to disable monitoring entirely (useful in tests). |
-| `CRONRADAR_DEFAULT_GRACE_PERIOD` | no | `60` | Default grace period in seconds. |
-| `CRONRADAR_LOG_ERRORS` | no | `1` | Set to `0` to suppress Laravel log warnings on network failure. |
+
+The published `config/cronradar.php` holds only `api_key`, set from `CRONRADAR_API_KEY`. The ingestion endpoint (`https://cron.life`) and the 5-second request timeout are fixed in the base SDK. Grace periods are set per monitor in the dashboard.
 
 ## Error handling
 
 The package upholds the same hard guarantees as the base SDK:
 
-1. **Never throws to user code.** Network errors, timeouts, 4xx/5xx responses — all caught and logged via `Log::warning(...)`. A failing CronRadar API must not break a Laravel scheduled task.
-2. **Never alters task execution.** The package uses Laravel's standard `before` / `after` / `onFailure` hooks; it never modifies task state, exit codes, or queueing behavior.
+1. **Never throws to user code.** Network errors, timeouts, 4xx/5xx responses — all caught and logged with `error_log` by the base SDK, or with Laravel's `Log` by the package. A failing CronRadar API must not break a Laravel scheduled task.
+2. **Never alters task execution.** The package uses Laravel's standard `before` / `after` hooks; it never modifies task state, exit codes, or queueing behavior.
 
 What this looks like at runtime:
 
 | Situation | SDK behavior | Laravel behavior |
 |---|---|---|
 | CronRadar API unreachable | Logs once; returns | Task runs and is logged normally |
-| Sync on boot fails for one task | Logs; continues | Other tasks sync; `php artisan schedule:run` works |
+| Preparing one task for sync fails | Logs; continues | Other tasks sync; `php artisan schedule:run` works |
 | Per-task ping fails | Logs; returns | Task state unchanged |
-| User task throws | Records `failJob` with exception message | Laravel logs the failure as usual |
-| Cron expression not parseable | Warns; that task is not monitored | Laravel runs it normally on its schedule |
+| Task exits with a non-zero code | Records `failJob` with `Exit code: N` | Laravel handles the failure as usual |
+| CronRadar rejects a task's schedule | The server skips that task and reports it in the sync response | Laravel runs it normally on its schedule |
 
 ## Troubleshooting
 
@@ -183,34 +175,31 @@ Macro registration didn't run. Causes:
 
 - Service provider registration failed (check `php artisan package:discover`).
 - You're calling `->skipMonitor()` on something other than `Illuminate\Console\Scheduling\Event` (e.g., a closure result).
-- The package version is mismatched against your Laravel version. Confirm Laravel 10/11/12/13 and `cronradar/laravel` ^1.0.
+- The package version is mismatched against your Laravel version. Confirm Laravel 10/11/12/13 and `cronradar/laravel` ^0.1.
 
-### `php artisan schedule:run` works in production but tasks never re-monitor after a deploy
+### New tasks appear only after the next `schedule:run`
 
-The schedule is read at boot. If your deploy doesn't restart workers / FPM, the new tasks aren't synced until something boots Laravel fresh. Either:
+The schedule is reconciled when a schedule command starts, so a deployed change reaches CronRadar on the next `schedule:run`, normally within a minute; `schedule:work` starts `schedule:run` every minute too. For immediate coverage, add `php artisan cronradar:sync` to your deploy step.
 
-- Add `php artisan cronradar:sync` to your deploy step (force-resyncs the schedule), or
-- Use `php artisan optimize:clear` + restart your workers.
+### Closure-based tasks get auto-keys like `console-line-42`
 
-### Closure-based tasks get ugly auto-keys like `closure-app-console-kernel-42`
-
-That's the default key derivation for closures (file basename + line). For closures you care about, set an explicit key:
+That's the default key derivation for closures (file basename + line), and it changes when the closure moves to another line. For closures you care about, set an explicit key:
 
 ```php
 Schedule::call(fn () => doNightlyWork())
     ->dailyAt('03:00')
-    ->monitor(key: 'nightly-work');
+    ->monitor('nightly-work');
 ```
 
 ### How do I disable monitoring during tests?
 
-Set `CRONRADAR_ENABLED=false` in `phpunit.xml`:
+Set `CRONRADAR_API_KEY` to an empty value in `phpunit.xml`:
 
 ```xml
-<env name="CRONRADAR_ENABLED" value="false"/>
+<env name="CRONRADAR_API_KEY" value="" force="true"/>
 ```
 
-The package becomes a no-op; your scheduled-task assertions and `Bus::fake()` setups behave exactly as without the package.
+Without a key the base SDK logs a warning with `error_log` and sends nothing; your scheduled-task assertions and `Bus::fake()` setups behave exactly as without the package.
 
 ## Verification
 
@@ -219,14 +208,16 @@ Run these commands in the deployed application environment:
 ```bash
 php artisan cronradar:list
 php artisan cronradar:sync
-php artisan cronradar:test
+php artisan cronradar:test emails-send
 ```
+
+`cronradar:test` sends one ping to the monitor key you name; use a key `cronradar:list` shows.
 
 Then confirm the intended CronRadar application shows the scheduled task and a terminal execution result. Use the guided reliability drill for notification delivery; do not make a production schedule fail for testing.
 
 ## Migration
 
-When replacing manual `CronRadar::monitor()` calls, keep each existing monitor key with `->monitorAs('existing-key')`, deploy, and confirm discovery plus one terminal run. Remove the old heartbeat only after the framework lifecycle is visible so history remains continuous and duplicate terminal events are avoided.
+When replacing manual `CronRadar::monitor()` calls, keep each existing monitor key with `->monitor('existing-key')`, deploy, and confirm discovery plus one terminal run. Remove the old heartbeat only after the framework lifecycle is visible so history remains continuous and duplicate terminal events are avoided.
 
 ## Links
 

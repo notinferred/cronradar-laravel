@@ -211,4 +211,33 @@ class EventMacroTest extends TestCase
 
         $this->assertEquals('backup-database', $key);
     }
+
+    public static function scheduledTask(): void
+    {
+    }
+
+    /**
+     * Test detectMonitorKey names an unnamed callable task by its class and method
+     */
+    public function testDetectMonitorKeyUsesCallableClassAndMethod(): void
+    {
+        $schedule = $this->app->make(Schedule::class);
+        $event = $schedule->call([self::class, 'scheduledTask'])->daily();
+
+        $this->assertEquals('cronradar-laravel-tests-eventmacrotest-scheduledtask', $event->detectMonitorKey());
+    }
+
+    /**
+     * Test detectMonitorKey returns the same fallback key on every call
+     */
+    public function testDetectMonitorKeyFallbackIsStable(): void
+    {
+        $schedule = $this->app->make(Schedule::class);
+        $event = $schedule->exec('')->daily();
+
+        $key = $event->detectMonitorKey();
+
+        $this->assertMatchesRegularExpression('/^task-[0-9a-f]{8}$/', $key);
+        $this->assertEquals($key, $event->detectMonitorKey());
+    }
 }

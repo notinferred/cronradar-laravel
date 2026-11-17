@@ -119,24 +119,39 @@ class CronRadarServiceProvider extends ServiceProvider
                     }
                 }
 
-                // Priority 4: Fallback to line number for closures (unique identifier)
+                // Priority 4: closures by file and line, other callables by class and method
                 if ($this instanceof \Illuminate\Console\Scheduling\CallbackEvent) {
-                    try {
-                        $reflection = new \ReflectionFunction($this->callback);
-                        $line = $reflection->getStartLine();
-                        $file = basename($reflection->getFileName(), '.php');
-                        return $this->normalizeKey($file . '-line-' . $line);
-                    } catch (\Throwable $e) {
-                        // Continue to next fallback
+                    $callback = $this->callback;
+                    if ($callback instanceof \Closure) {
+                        try {
+                            $reflection = new \ReflectionFunction($callback);
+                            $line = $reflection->getStartLine();
+                            $file = basename($reflection->getFileName(), '.php');
+                            return $this->normalizeKey($file . '-line-' . $line);
+                        } catch (\Throwable $e) {
+                            // Continue to next fallback
+                        }
+                    } elseif (is_object($callback)) {
+                        return $this->normalizeKey(get_class($callback));
+                    } elseif (is_array($callback) && count($callback) === 2 && is_string($callback[1])) {
+                        $class = is_object($callback[0]) ? get_class($callback[0]) : (string) $callback[0];
+                        return $this->normalizeKey($class . '-' . $callback[1]);
+                    } elseif (is_string($callback) && $callback !== '') {
+                        return $this->normalizeKey($callback);
                     }
                 }
 
-                // Final fallback
-                return 'task-' . substr(md5(uniqid()), 0, 8);
+                return $this->fallbackMonitorKey();
             } catch (\Throwable $e) {
                 Log::error('CronRadar: Error detecting monitor key: ' . $e->getMessage());
-                return 'task-error-' . substr(md5(uniqid()), 0, 8);
+                return $this->fallbackMonitorKey();
             }
+        });
+
+        Event::macro('fallbackMonitorKey', function () {
+            /** @var \Illuminate\Console\Scheduling\Event $this */
+            // Must be the same on every run: a key that changes registers a new monitor each time.
+            return 'task-' . substr(md5(get_class($this) . ' ' . ($this->expression ?? '')), 0, 8);
         });
 
         Event::macro('extractCommandName', function (string $command) {
