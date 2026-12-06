@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "811dd325ab0845e6f48a499cf1574edb",
+    "content-hash": "003b18e19068acb086848f1b60ad44d9",
     "packages": [
         {
             "name": "brick/math",
@@ -8972,7 +8972,7 @@
     "prefer-stable": true,
     "prefer-lowest": false,
     "platform": {
-        "php": "^8.1"
+        "php": "^8.2"
     },
     "platform-dev": {},
     "platform-overrides": {

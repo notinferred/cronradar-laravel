@@ -47,8 +47,7 @@ jobs:
           coverage: none
           tools: composer:v2
 
-      # The lock file is resolved for Laravel 13 on PHP 8.3, so older supported versions are resolved fresh.
-      # Laravel 10 and 11 are absent because Composer refuses every release of them over open security advisories.
+      # The lock file is resolved for Laravel 13 on PHP 8.3, so the oldest supported pair, Laravel 12 on PHP 8.2, is resolved fresh.
       - name: Install
         run: |
           composer config --unset platform.php

@@ -1,6 +1,6 @@
 # CronRadar for Laravel
 
-Auto-discovery for the Laravel scheduler. Every task added to your `app/Console/Kernel.php` (or `routes/console.php` in Laravel 11+) is monitored automatically. Opt out per task with `->skipMonitor()`.
+Auto-discovery for the Laravel scheduler. Every task added to your `app/Console/Kernel.php` (or `routes/console.php`) is monitored automatically. Opt out per task with `->skipMonitor()`.
 
 Built on top of the [`cronradar/php`](https://packagist.org/packages/cronradar/php) base SDK.
 
@@ -10,7 +10,7 @@ Built on top of the [`cronradar/php`](https://packagist.org/packages/cronradar/p
 composer require "cronradar/laravel:^0.1.1"
 ```
 
-PHP 8.1+ (Laravel 11 and later require PHP 8.2+). Laravel 10, 11, 12, and 13 supported. Auto-discovery via Laravel's package manifest — no `config/app.php` registration required. Version 0.1.3 requires the PHP base SDK 0.1.3 or a later 0.1.x release.
+PHP 8.2+. Laravel 12 and 13 supported. Auto-discovery via Laravel's package manifest — no `config/app.php` registration required. Version 0.1.3 requires the PHP base SDK 0.1.3 or a later 0.1.x release.
 
 ## Setup
 
@@ -39,7 +39,7 @@ The package's service provider auto-registers a Schedule listener — no further
 Schedule tasks the way you always have. They're monitored automatically.
 
 ```php
-// routes/console.php (Laravel 11+) or app/Console/Kernel.php (Laravel 10)
+// routes/console.php or app/Console/Kernel.php
 use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('emails:send')
@@ -183,7 +183,7 @@ Macro registration didn't run. Causes:
 
 - Service provider registration failed (check `php artisan package:discover`).
 - You're calling `->skipMonitor()` on something other than `Illuminate\Console\Scheduling\Event` (e.g., a closure result).
-- The package version is mismatched against your Laravel version. Confirm Laravel 10/11/12/13 and `cronradar/laravel` ^1.0.
+- The package version is mismatched against your Laravel version. Confirm Laravel 12/13 and `cronradar/laravel` ^1.0.
 
 ### `php artisan schedule:run` works in production but tasks never re-monitor after a deploy
 
