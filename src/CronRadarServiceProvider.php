@@ -290,8 +290,8 @@ class CronRadarServiceProvider extends ServiceProvider
 
                 // Reconcile the COMPLETE current set in one request (the authoritative
                 // set), so dead-man coverage exists for tasks that have not run yet and
-                // drift is reflected. schedule:run fires every minute, so this doubles as
-                // the heartbeat.
+                // drift is reflected. schedule:run fires every minute; an unchanged set is
+                // re-sent only when the throttle's interval has passed, as the heartbeat.
                 $monitors = [];
 
                 foreach ($events as $event) {
@@ -319,8 +319,12 @@ class CronRadarServiceProvider extends ServiceProvider
                     }
                 }
 
-                \CronRadar\CronRadar::syncMonitors($monitors, 'laravel');
-                Log::info("CronRadar: Reconciled " . count($monitors) . " monitor(s)");
+                $throttle = app(ScheduleSyncThrottle::class);
+                if ($throttle->shouldSync($monitors)) {
+                    \CronRadar\CronRadar::syncMonitors($monitors, 'laravel');
+                    $throttle->recordSync($monitors);
+                    Log::info("CronRadar: Reconciled " . count($monitors) . " monitor(s)");
+                }
 
                 // Mark as applied so we don't run this again
                 $this->_cronRadarMonitoringApplied = true;

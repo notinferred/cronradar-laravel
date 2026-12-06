@@ -124,10 +124,10 @@ The package's `ServiceProvider` does the following at boot:
 
 1. Reads the `Illuminate\Console\Scheduling\Schedule` instance after the application has finished registering schedules.
 2. For each event, computes a CronRadar key and resolves the cron expression via `$event->expression`.
-3. Calls `CronRadar::syncMonitor(...)` for each non-skipped event.
+3. Reconciles the complete set of non-skipped events with CronRadar in one request: on the first `schedule:run`, whenever the set changes, and every 15 minutes while it does not. The last reconciled set is remembered in your default cache store; without a working cache store, every `schedule:run` reconciles.
 4. Wraps each event's `before(...)` and `after(...)` with `startJob` / `completeJob`. Failures are detected via Laravel's `onFailure` callback, which calls `failJob`.
 
-This means schedule changes that ship via CI deploy: the next boot syncs the new monitors, and removed tasks sit "stale" in CronRadar until you delete them.
+This means schedule changes that ship via CI deploy are reconciled by the next `schedule:run`: new tasks get monitors, and the monitors of removed tasks are paused.
 
 ## Configuration
 
