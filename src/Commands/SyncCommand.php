@@ -19,6 +19,7 @@ class SyncCommand extends Command
 
         $monitors = [];
         $skippedCount = 0;
+        $dropped = 0;
 
         $this->info('Reconciling scheduled tasks with CronRadar...');
         $this->newLine();
@@ -34,6 +35,7 @@ class SyncCommand extends Command
             $scheduleExpression = $event->expression;
 
             if (empty($monitorKey) || empty($scheduleExpression)) {
+                $dropped++;
                 continue;
             }
 
@@ -42,6 +44,12 @@ class SyncCommand extends Command
                 'schedule' => $scheduleExpression,
             ];
             $this->line("  • {$monitorKey} ({$scheduleExpression})");
+        }
+
+        if ($dropped > 0) {
+            // A reconcile pauses every task it does not name, so an incomplete set would pause the dropped tasks.
+            $this->error("Reconciliation skipped: {$dropped} scheduled task(s) have no monitor key or cron expression. Fix them or mark them ->skipMonitor(); no existing monitors were paused.");
+            return 0;
         }
 
         // Reconcile the complete set in a single request

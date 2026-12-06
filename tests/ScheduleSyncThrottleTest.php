@@ -4,6 +4,7 @@ namespace CronRadar\Laravel\Tests;
 
 use CronRadar\Laravel\CronRadarServiceProvider;
 use CronRadar\Laravel\ScheduleSyncThrottle;
+use Illuminate\Console\Scheduling\Schedule;
 use Orchestra\Testbench\TestCase;
 
 class ScheduleSyncThrottleTest extends TestCase
@@ -81,5 +82,20 @@ class ScheduleSyncThrottleTest extends TestCase
         $throttle->recordSync(self::MONITORS);
 
         $this->assertTrue($throttle->shouldSync(self::MONITORS));
+    }
+
+    public function testScheduleWithAnUndeclarableTaskIsNotReconciledOrRecorded(): void
+    {
+        $schedule = $this->app->make(Schedule::class);
+        $declarable = $schedule->command('reports:send')->daily();
+        $schedule->command('reports:archive')->daily()->expression = '';
+
+        $schedule->applyMonitoringIfNeeded();
+
+        $this->assertTrue($schedule->_cronRadarMonitoringApplied);
+        // Recording the partial set would mean it had been sent, pausing the task that was left out.
+        $this->assertTrue((new ScheduleSyncThrottle())->shouldSync([
+            ['key' => $declarable->detectMonitorKey(), 'schedule' => $declarable->expression],
+        ]));
     }
 }

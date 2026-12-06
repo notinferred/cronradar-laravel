@@ -293,6 +293,7 @@ class CronRadarServiceProvider extends ServiceProvider
                 // drift is reflected. schedule:run fires every minute; an unchanged set is
                 // re-sent only when the throttle's interval has passed, as the heartbeat.
                 $monitors = [];
+                $dropped = 0;
 
                 foreach ($events as $event) {
                     // Skip if event has explicit ->skipMonitor()
@@ -307,6 +308,7 @@ class CronRadarServiceProvider extends ServiceProvider
                         $monitorKey = $event->detectMonitorKey();
                         $scheduleExpression = $event->expression ?? null;
                         if (empty($monitorKey) || empty($scheduleExpression)) {
+                            $dropped++;
                             continue;
                         }
 
@@ -315,12 +317,16 @@ class CronRadarServiceProvider extends ServiceProvider
                             'schedule' => $scheduleExpression,
                         ];
                     } catch (\Throwable $e) {
+                        $dropped++;
                         Log::error("CronRadar: Failed to prepare monitor - " . $e->getMessage());
                     }
                 }
 
                 $throttle = app(ScheduleSyncThrottle::class);
-                if ($throttle->shouldSync($monitors)) {
+                if ($dropped > 0) {
+                    // A reconcile pauses every task it does not name, so an incomplete set would pause the dropped tasks.
+                    error_log("[CronRadar] Reconciliation skipped: {$dropped} scheduled task(s) could not be declared (no monitor key or cron expression, or an error logged above). Fix them or mark them ->skipMonitor(); no existing monitors were paused.");
+                } elseif ($throttle->shouldSync($monitors)) {
                     \CronRadar\CronRadar::syncMonitors($monitors, 'laravel');
                     $throttle->recordSync($monitors);
                     Log::info("CronRadar: Reconciled " . count($monitors) . " monitor(s)");
