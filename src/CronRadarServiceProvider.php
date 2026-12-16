@@ -33,6 +33,10 @@ class CronRadarServiceProvider extends ServiceProvider
     public function boot(): void
     {
         try {
+            // Laravel can load cached configuration without re-reading .env.
+            $key = $this->app['config']->get('cronradar.api_key');
+            \CronRadar\CronRadar::configure(is_string($key) && $key !== '' ? $key : null);
+
             // Publish config
             $this->publishes([
                 __DIR__.'/../config/cronradar.php' => config_path('cronradar.php'),
@@ -311,6 +315,8 @@ class CronRadarServiceProvider extends ServiceProvider
                 // drift is reflected. schedule:run fires every minute, so this doubles as
                 // the heartbeat.
                 $monitors = [];
+                $seen = [];
+                $complete = true;
 
                 foreach ($events as $event) {
                     // Skip if event has explicit ->skipMonitor()
@@ -324,21 +330,27 @@ class CronRadarServiceProvider extends ServiceProvider
 
                         $monitorKey = $event->detectMonitorKey();
                         $scheduleExpression = $event->expression ?? null;
-                        if (empty($monitorKey) || empty($scheduleExpression)) {
+                        if (trim($monitorKey) === '' || empty($scheduleExpression) || isset($seen[$monitorKey])) {
+                            $complete = false;
                             continue;
                         }
 
+                        $seen[$monitorKey] = true;
                         $monitors[] = [
                             'key' => $monitorKey,
                             'schedule' => $scheduleExpression,
                         ];
                     } catch (\Throwable $e) {
-                        Log::error("CronRadar: Failed to prepare monitor - " . $e->getMessage());
+                        $complete = false;
+                        Log::error('CronRadar: Failed to prepare a monitor.');
                     }
                 }
 
-                \CronRadar\CronRadar::syncMonitors($monitors, 'laravel');
-                Log::info("CronRadar: Reconciled " . count($monitors) . " monitor(s)");
+                if (!$complete) {
+                    Log::warning('CronRadar: Incomplete schedule or duplicate monitor key. Skipped reconciliation to preserve existing monitors.');
+                } elseif (\CronRadar\CronRadar::syncMonitors($monitors, 'laravel', '0.1.4')) {
+                    Log::info("CronRadar: Sync accepted for " . count($monitors) . " monitor(s)");
+                }
 
                 // Mark as applied so we don't run this again
                 $this->_cronRadarMonitoringApplied = true;

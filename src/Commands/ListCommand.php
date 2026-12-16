@@ -41,21 +41,20 @@ class ListCommand extends Command
             // Use the same detectMonitorKey() logic from the macro
             $monitorKey = $event->detectMonitorKey();
 
-            $command = $event->command ?? $event->description ?? 'Closure';
             $expression = $event->expression;
 
             $rows[] = [
                 $monitorKey,
-                $command,
+                $event->shouldSkipMonitor() ? 'Skipped' : 'Included',
                 $expression,
             ];
         }
 
-        $this->table(['Monitor Key', 'Command', 'Schedule'], $rows);
+        $this->table(['Monitor key', 'Discovery', 'Schedule'], $rows);
 
         $this->newLine();
-        $this->line('Monitor keys are auto-generated from task commands/closures.');
-        $this->line('Use <info>Schedule::monitorAll()</info> in routes/console.php to enable monitoring.');
+        $this->line('Discovery is automatic. Use ->skipMonitor() to exclude a task.');
+        $this->line('Run php artisan cronradar:test to verify the reporting connection.');
 
         return 0;
     }

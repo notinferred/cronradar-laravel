@@ -2,43 +2,31 @@
 
 namespace CronRadar\Laravel\Commands;
 
-use Illuminate\Console\Command;
 use CronRadar\CronRadar;
+use Illuminate\Console\Command;
 
 class TestCommand extends Command
 {
-    /**
-     * The name and signature of the console command.
-     *
-     * @var string
-     */
-    protected $signature = 'cronradar:test {monitor-key}';
+    protected $signature = 'cronradar:test {monitor-key? : Optional existing monitor to send a real heartbeat to}';
+    protected $description = 'Check the reporting connection without changing a monitor, or send one specified heartbeat';
 
-    /**
-     * The console command description.
-     *
-     * @var string
-     */
-    protected $description = 'Send a test ping to CronRadar';
-
-    /**
-     * Execute the console command.
-     */
     public function handle(): int
     {
-        $monitorKey = $this->argument('monitor-key');
-
-        $this->info("Sending test monitor to monitor: {$monitorKey}");
-
-        try {
-            CronRadar::monitor($monitorKey);
-            $this->info('✓ Monitor sent successfully!');
-            $this->line('Check your CronRadar dashboard to verify the monitor was received.');
-        } catch (\Throwable $e) {
-            $this->error('✗ Failed to send monitor: ' . $e->getMessage());
-            return 1;
+        $key = $this->argument('monitor-key');
+        if ($key === null) {
+            if (!CronRadar::checkConnection()) {
+                $this->error('Connection not verified. Check CRONRADAR_API_KEY and outbound HTTPS to cron.life.');
+                return self::FAILURE;
+            }
+            $this->info('Connected. No heartbeat was sent. Run php artisan cronradar:list to review your schedule.');
+            return self::SUCCESS;
         }
 
-        return 0;
+        if (!CronRadar::heartbeat($key)) {
+            $this->error('Heartbeat not confirmed. Check the monitor key, connection and plan capacity.');
+            return self::FAILURE;
+        }
+        $this->info('Heartbeat confirmed. Check the recorded time in your application.');
+        return self::SUCCESS;
     }
 }

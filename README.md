@@ -7,10 +7,10 @@ Built on top of the [`cronradar/php`](https://packagist.org/packages/cronradar/p
 ## Install
 
 ```bash
-composer require "cronradar/laravel:^0.1.1"
+composer require "cronradar/laravel:^0.1.4"
 ```
 
-PHP 8.1+ (Laravel 11 and later require PHP 8.2+). Laravel 10, 11, 12, and 13 supported. Auto-discovery via Laravel's package manifest — no `config/app.php` registration required. Version 0.1.3 requires the PHP base SDK 0.1.3 or a later 0.1.x release.
+Laravel 10 through 13 are supported. Use the PHP version required by your Laravel release. The package installs `cronradar/php` 0.1.4 or later in the 0.1 series. Laravel package discovery registers the provider.
 
 ## Setup
 
@@ -30,16 +30,23 @@ Create a separate CronRadar application and API key for production, staging, and
 php artisan vendor:publish --tag=cronradar-config
 ```
 
-That writes `config/cronradar.php`, which holds only `api_key`. The base SDK reads the key from the `CRONRADAR_API_KEY` environment variable.
+The provider reads `cronradar.api_key` from application configuration. Rebuild cached configuration after changing the key. An uncached application can use the process environment directly.
 
 The package's service provider auto-registers a Schedule listener — no further bootstrap is needed.
 
 ## Quickstart
 
-Schedule tasks the way you always have. They're monitored automatically.
+Verify your connection and preview the tasks already in your application. Neither command triggers a scheduled task or reports a successful execution.
+
+```bash
+php artisan cronradar:test
+php artisan cronradar:list
+```
+
+Your existing schedule is monitored automatically. For example, a Laravel 11 or later application might have these tasks in `routes/console.php`.
 
 ```php
-// routes/console.php (Laravel 11+) or app/Console/Kernel.php (Laravel 10)
+// routes/console.php (Laravel 11+)
 use Illuminate\Support\Facades\Schedule;
 
 Schedule::command('emails:send')
@@ -131,7 +138,7 @@ At boot, the package's `ServiceProvider` registers the macros above and the `cro
 
 1. Reads every event from the `Illuminate\Console\Scheduling\Schedule` instance, skipping those with `->skipMonitor()`.
 2. Calls `->monitor()` on each, which, unless the task already called it, adds a `before(...)` hook that calls `startJob` and an `after(...)` hook that calls `completeJob` when the exit code is 0 and `failJob` with `Exit code: N` otherwise.
-3. Sends every task's key and `$event->expression` in one reconcile request, `CronRadar::syncMonitors($monitors, 'laravel')`.
+3. Sends every task's key and `$event->expression` in one reconcile request, `CronRadar::syncMonitors($monitors, 'laravel', '0.1.4')`. A duplicate monitor key or an incomplete schedule blocks reconciliation so a partial set cannot pause existing jobs.
 
 Because the request is the complete schedule and `schedule:run` starts every minute, a deployed schedule change reaches CronRadar within a minute: new tasks are registered, and tasks removed from the schedule are paused, with one `Vanished` alert.
 
@@ -166,7 +173,7 @@ What this looks like at runtime:
 
 1. **Confirm `CRONRADAR_API_KEY` is set in `.env`** and that you've cleared config cache (`php artisan config:clear`).
 2. **Confirm `php artisan schedule:list`** shows your tasks. If they're not in the schedule, the package can't see them.
-3. **Run `php artisan schedule:run` manually** to trigger an execution and look for any CronRadar warnings in `storage/logs/laravel.log`.
+3. **Preview the schedule** with `php artisan cronradar:sync --dry-run`, then check the next normal execution and the Laravel log.
 4. **Verify outbound HTTPS to `https://cron.life`** isn't blocked by your hosting provider.
 
 ### `->skipMonitor()` is undefined
@@ -203,15 +210,14 @@ Without a key the base SDK logs a warning with `error_log` and sends nothing; yo
 
 ## Verification
 
-Run these commands in the deployed application environment:
+Check the connection and preview the schedule before applying changes.
 
 ```bash
-php artisan cronradar:list
-php artisan cronradar:sync
-php artisan cronradar:test emails-send
+php artisan cronradar:test
+php artisan cronradar:sync --dry-run
 ```
 
-`cronradar:test` sends one ping to the monitor key you name; use a key `cronradar:list` shows.
+Use `php artisan cronradar:sync` to reconcile the schedule immediately. The next normal scheduler invocation also reconciles it. A nonzero exit means the command could not confirm acceptance. Running `php artisan cronradar:test KEY` sends a real heartbeat for an existing key. Reserve it for a test job.
 
 Then confirm the intended CronRadar application shows the scheduled task and a terminal execution result. Use the guided reliability drill for notification delivery; do not make a production schedule fail for testing.
 
